@@ -1,0 +1,44 @@
+[build-system]
+requires = ["hatchling>=1.25"]
+build-backend = "hatchling.build"
+
+[project]
+name = "privpath"
+version = "0.1.0"
+description = "Offline multi-hop IAM privilege escalation, toxic-combination, and deterministic UAR diff engine."
+requires-python = ">=3.12"
+dependencies = [
+    "pydantic>=2.8",
+    "python-hcl2>=4.3",
+    "pyyaml>=6.0",
+]
+
+[project.scripts]
+privpath = "privpath.cli:main"
+
+[dependency-groups]
+dev = [
+    "mypy>=1.13",
+    "pytest>=8.3",
+    "ruff>=0.8",
+]
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/privpath"]
+
+[tool.ruff]
+target-version = "py312"
+line-length = 100
+src = ["src", "tests"]
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B", "SIM"]
+
+[tool.mypy]
+python_version = "3.12"
+strict = true
+warn_unused_configs = true
+mypy_path = "src"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

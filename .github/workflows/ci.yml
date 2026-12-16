@@ -1,0 +1,89 @@
+name: CI
+
+on:
+  push:
+    branches: ["main"]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  quality-and-demo:
+    name: Lint, Typecheck, Test & Live Demo
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up uv
+        uses: astral-sh/setup-uv@v5
+        with:
+          python-version: "3.12"
+          enable-cache: true
+
+      - name: Sync dependencies
+        run: uv sync --locked
+
+      - name: Lint with ruff
+        run: uv run ruff check .
+
+      - name: Typecheck with mypy
+        run: uv run mypy src
+
+      - name: Run pytest suite
+        run: uv run pytest -v
+
+      - name: Live demo — privpath scan (Terraform plan)
+        run: |
+          mkdir -p artifacts
+          uv run privpath scan examples/tfplan.json \
+            --format markdown \
+            --md-out artifacts/tfplan-scan.md \
+            --json-out artifacts/tfplan-scan.json \
+            --sarif-out artifacts/tfplan-scan.sarif
+          echo "=== Verify --fail-on critical exits 2 ==="
+          set +e
+          uv run privpath scan examples/tfplan.json --fail-on critical --format json > /dev/null
+          RC=$?
+          set -e
+          test "$RC" -eq 2
+          echo "=== Verify SCP guardrail blocks PassRole escalation ==="
+          uv run privpath scan examples/tfplan.json \
+            --scp examples/scp_guardrail.json \
+            --fail-on high \
+            --format markdown
+
+      - name: Live demo — privpath uar (AWS GAAD base vs head)
+        run: |
+          uv run privpath uar examples/gaad_base.json examples/gaad_head.json \
+            --format markdown \
+            --md-out artifacts/uar-diff.md \
+            --json-out artifacts/uar-diff.json \
+            --sarif-out artifacts/uar-diff.sarif \
+            --csv-out artifacts/uar-diff.csv
+          echo "=== Verify --fail-on-regression exits 2 ==="
+          set +e
+          uv run privpath uar examples/gaad_base.json examples/gaad_head.json \
+            --fail-on-regression --format json > /dev/null
+          RC=$?
+          set -e
+          test "$RC" -eq 2
+
+      - name: Publish demo reports to GitHub Step Summary
+        if: always()
+        run: |
+          if [ -f artifacts/tfplan-scan.md ]; then
+            cat artifacts/tfplan-scan.md >> "$GITHUB_STEP_SUMMARY"
+            echo -e "\n---\n" >> "$GITHUB_STEP_SUMMARY"
+          fi
+          if [ -f artifacts/uar-diff.md ]; then
+            cat artifacts/uar-diff.md >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+      - name: Upload demo artifacts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: privpath-demo-artifacts
+          path: artifacts/

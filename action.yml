@@ -1,0 +1,151 @@
+name: "privpath IAM Escalation & UAR Gate"
+description: "Offline multi-hop AWS IAM privilege-escalation scanner, toxic-combo detector, and deterministic UAR diff gate."
+branding:
+  icon: "shield"
+  color: "red"
+
+inputs:
+  mode:
+    description: "Execution mode: 'scan' (single snapshot) or 'uar' (base vs head UAR diff)."
+    required: false
+    default: "scan"
+  target:
+    description: "Snapshot path for 'scan' mode (GAAD JSON, Terraform tfplan.json, .tf dir/file, or policy JSON)."
+    required: false
+    default: ""
+  base:
+    description: "Baseline snapshot path for 'uar' mode."
+    required: false
+    default: ""
+  head:
+    description: "Head snapshot path for 'uar' mode."
+    required: false
+    default: ""
+  scp:
+    description: "Optional path to an AWS Organization SCP JSON file to intersect."
+    required: false
+    default: ""
+  max-hops:
+    description: "Maximum BFS hop depth for escalation graph (scan mode)."
+    required: false
+    default: "6"
+  fail-on:
+    description: "Scan severity gate: none, any, low, medium, high, critical."
+    required: false
+    default: "high"
+  fail-on-regression:
+    description: "Fail with exit code 2 when UAR diff detects regressions or privilege creep ('true'/'false')."
+    required: false
+    default: "true"
+  sarif-out:
+    description: "Output path for SARIF 2.1.0 report."
+    required: false
+    default: "privpath-results.sarif"
+  md-out:
+    description: "Output path for Markdown report."
+    required: false
+    default: "privpath-report.md"
+  json-out:
+    description: "Output path for canonical JSON report."
+    required: false
+    default: "privpath-report.json"
+  csv-out:
+    description: "Output path for UAR CSV evidence pack (uar mode only)."
+    required: false
+    default: "privpath-uar.csv"
+  python-version:
+    description: "Python version to install via uv."
+    required: false
+    default: "3.12"
+
+outputs:
+  exit-code:
+    description: "CLI exit code (0 = pass, 1 = error, 2 = policy gate failure)."
+    value: ${{ steps.run-privpath.outputs.exit-code }}
+  sarif-path:
+    description: "Path to generated SARIF 2.1.0 report."
+    value: ${{ inputs.sarif-out }}
+  markdown-path:
+    description: "Path to generated Markdown report."
+    value: ${{ inputs.md-out }}
+  json-path:
+    description: "Path to generated JSON report."
+    value: ${{ inputs.json-out }}
+
+runs:
+  using: "composite"
+  steps:
+    - name: Set up uv
+      uses: astral-sh/setup-uv@v5
+      with:
+        python-version: ${{ inputs.python-version }}
+
+    - name: Install privpath
+      shell: bash
+      run: uv pip install --system "${{ github.action_path }}"
+
+    - name: Run privpath
+      id: run-privpath
+      shell: bash
+      env:
+        INPUT_MODE: ${{ inputs.mode }}
+        INPUT_TARGET: ${{ inputs.target }}
+        INPUT_BASE: ${{ inputs.base }}
+        INPUT_HEAD: ${{ inputs.head }}
+        INPUT_SCP: ${{ inputs.scp }}
+        INPUT_MAX_HOPS: ${{ inputs.max-hops }}
+        INPUT_FAIL_ON: ${{ inputs.fail-on }}
+        INPUT_FAIL_ON_REGRESSION: ${{ inputs.fail-on-regression }}
+        INPUT_SARIF_OUT: ${{ inputs.sarif-out }}
+        INPUT_MD_OUT: ${{ inputs.md-out }}
+        INPUT_JSON_OUT: ${{ inputs.json-out }}
+        INPUT_CSV_OUT: ${{ inputs.csv-out }}
+      run: |
+        set +e
+        ARGS=()
+        if [ -n "$INPUT_SCP" ]; then
+          ARGS+=(--scp "$INPUT_SCP")
+        fi
+        if [ -n "$INPUT_SARIF_OUT" ]; then
+          ARGS+=(--sarif-out "$INPUT_SARIF_OUT")
+        fi
+        if [ -n "$INPUT_MD_OUT" ]; then
+          ARGS+=(--md-out "$INPUT_MD_OUT")
+        fi
+        if [ -n "$INPUT_JSON_OUT" ]; then
+          ARGS+=(--json-out "$INPUT_JSON_OUT")
+        fi
+
+        if [ "$INPUT_MODE" = "scan" ]; then
+          if [ -z "$INPUT_TARGET" ]; then
+            echo "::error::privpath action requires 'target' input in scan mode."
+            exit 1
+          fi
+          privpath scan "$INPUT_TARGET" \
+            --max-hops "$INPUT_MAX_HOPS" \
+            --fail-on "$INPUT_FAIL_ON" \
+            "${ARGS[@]}"
+          RC=$?
+        elif [ "$INPUT_MODE" = "uar" ]; then
+          if [ -z "$INPUT_BASE" ] || [ -z "$INPUT_HEAD" ]; then
+            echo "::error::privpath action requires 'base' and 'head' inputs in uar mode."
+            exit 1
+          fi
+          if [ -n "$INPUT_CSV_OUT" ]; then
+            ARGS+=(--csv-out "$INPUT_CSV_OUT")
+          fi
+          if [ "$INPUT_FAIL_ON_REGRESSION" = "true" ]; then
+            ARGS+=(--fail-on-regression)
+          fi
+          privpath uar "$INPUT_BASE" "$INPUT_HEAD" "${ARGS[@]}"
+          RC=$?
+        else
+          echo "::error::Unsupported privpath mode: $INPUT_MODE (expected 'scan' or 'uar')."
+          exit 1
+        fi
+
+        echo "exit-code=$RC" >> "$GITHUB_OUTPUT"
+        if [ -n "$INPUT_MD_OUT" ] && [ -f "$INPUT_MD_OUT" ] && [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then
+          cat "$INPUT_MD_OUT" >> "$GITHUB_STEP_SUMMARY"
+        fi
+        exit $RC

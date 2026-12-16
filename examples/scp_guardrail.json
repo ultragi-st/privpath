@@ -1,0 +1,17 @@
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    {
+      "Sid": "AllowAllExceptPassRole",
+      "Effect": "Allow",
+      "Action": "*",
+      "Resource": "*"
+    },
+    {
+      "Sid": "DenyPassRoleOrgWide",
+      "Effect": "Deny",
+      "Action": "iam:PassRole",
+      "Resource": "*"
+    }
+  ]
+}
